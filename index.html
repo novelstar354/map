@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+<title>Map App</title>
+<link rel="icon" href="https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcThHrZmMgGzA6S_KeefHfgwEl-U44Vg4QLkCg&s" sizes="16×16" type="image/png" /> 
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+
+<style>
+html,body{margin:0;height:100%;font-family:system-ui;}
+#map{height:100%;}
+
+/* 上部コントロール */
+.controls{
+  position:fixed; top:10px; left:10px; right:10px;
+  z-index:1000; display:flex; gap:6px; flex-wrap:wrap;
+}
+input,select,button{
+  padding:10px; border-radius:8px; border:none; font-size:14px;
+}
+button{background:#222;color:#fff;}
+
+/* 色選択 */
+.panel{
+  position:fixed; top:70px; left:10px;
+  z-index:1000; background:#fff; padding:8px;
+  border-radius:10px; box-shadow:0 2px 6px rgba(0,0,0,.3);
+}
+
+/* コンパス */
+#compass{
+  position:fixed;
+  right:14px;
+  top:90px;
+  width:60px;
+  height:60px;
+  z-index:1200;
+  pointer-events:none;
+  transition:transform .15s linear;
+}
+#northBtn{
+  position:fixed;
+  right:14px;
+  top:160px;
+  z-index:1200;
+}
+</style>
+</head>
+<body>
+
+<div class="controls">
+  <input id="searchBox" placeholder="地名・住所・店名を検索">
+  <button onclick="searchPlace()">検索</button>
+  <button onclick="goCurrent()">現在地</button>
+  <button onclick="rotateLeft()">↺</button>
+  <button onclick="rotateRight()">↻</button>
+  <button onclick="toggleLayer()">🛰️切替</button>
+</div>
+
+<div class="panel">
+  ピン色：
+  <select id="color">
+    <option value="red">赤</option>
+    <option value="blue">青</option>
+    <option value="green">緑</option>
+    <option value="orange">オレンジ</option>
+    <option value="purple">紫</option>
+  </select>
+</div>
+
+<!-- コンパス -->
+<svg id="compass" viewBox="0 0 100 100">
+  <circle cx="50" cy="50" r="48" fill="white" stroke="black" stroke-width="3"/>
+  <polygon points="50,8 60,50 50,42 40,50" fill="red"/>
+  <text x="50" y="95" text-anchor="middle" font-size="18">N</text>
+</svg>
+<button id="northBtn" onclick="resetNorth()">北を上に</button>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-rotate@0.2.1/dist/leaflet-rotate.js"></script>
+
+<script>
+// ===== マップ初期化 =====
+const map = L.map('map', {
+  rotate:true,
+  touchRotate:true
+}).setView([35.681236,139.767125], 13);
+
+// ===== タイルレイヤー =====
+const normalLayer = L.tileLayer(
+ 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+ {maxZoom:19, attribution:'© OpenStreetMap'}
+);
+const satelliteLayer = L.tileLayer(
+ 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+ {maxZoom:19, attribution:'Tiles © Esri'}
+);
+normalLayer.addTo(map);
+let currentLayer="normal";
+
+function toggleLayer(){
+  if(currentLayer==="normal"){
+    map.removeLayer(normalLayer);
+    satelliteLayer.addTo(map);
+    currentLayer="sat";
+  }else{
+    map.removeLayer(satelliteLayer);
+    normalLayer.addTo(map);
+    currentLayer="normal";
+  }
+}
+
+// ===== コンパス同期 =====
+function updateCompass(){
+  const b = map.getBearing();
+  document.getElementById("compass").style.transform =
+    `rotate(${-b}deg)`;
+}
+map.on("rotate move", updateCompass);
+
+function rotateLeft(){ map.setBearing(map.getBearing()-15); }
+function rotateRight(){ map.setBearing(map.getBearing()+15); }
+function resetNorth(){ map.setBearing(0); }
+
+// ===== ピンSVG =====
+function pinIcon(color){
+  return L.divIcon({
+    className:'',
+    html:`<svg width="30" height="42" viewBox="0 0 24 34">
+      <path d="M12 0C7 0 3 4 3 9c0 7 9 25 9 25s9-18 9-25c0-5-4-9-9-9z"
+        fill="${color}" stroke="white" stroke-width="2"/>
+      <circle cx="12" cy="10" r="3" fill="white"/>
+    </svg>`,
+    iconSize:[30,42],
+    iconAnchor:[15,42],
+    popupAnchor:[0,-36]
+  });
+}
+
+// ===== 保存管理 =====
+let markers=[];
+
+function savePins(){
+  localStorage.setItem("pins", JSON.stringify(
+    markers.map(m=>({
+      lat:m.getLatLng().lat,
+      lng:m.getLatLng().lng,
+      color:m.color,
+      note:m.note
+    }))
+  ));
+}
+function loadPins(){
+  const data=JSON.parse(localStorage.getItem("pins")||"[]");
+  data.forEach(p=>addMarker(p.lat,p.lng,p.color,p.note));
+}
+
+// ===== マーカー =====
+function addMarker(lat,lng,color,note=""){
+  const marker=L.marker([lat,lng],{
+    icon:pinIcon(color),
+    draggable:true
+  }).addTo(map);
+
+  marker.color=color;
+  marker.note=note;
+
+  marker.on("dragend", savePins);
+  setPopup(marker);
+
+  markers.push(marker);
+  savePins();
+}
+
+function setPopup(marker){
+  const div=document.createElement("div");
+  const input=document.createElement("input");
+  input.value=marker.note;
+  input.placeholder="メモ";
+
+  const save=document.createElement("button");
+  save.textContent="保存";
+  const del=document.createElement("button");
+  del.textContent="削除";
+
+  div.append(input,document.createElement("br"),save,del);
+  marker.bindPopup(div);
+
+  save.onclick=()=>{
+    marker.note=input.value;
+    savePins();
+    marker.closePopup();
+  };
+  del.onclick=()=>{
+    map.removeLayer(marker);
+    markers=markers.filter(m=>m!==marker);
+    savePins();
+  };
+}
+
+// クリック設置
+map.on("click",e=>{
+  const color=document.getElementById("color").value;
+  addMarker(e.latlng.lat,e.latlng.lng,color,"");
+});
+
+// ===== 検索 =====
+async function searchPlace(){
+  const q=document.getElementById("searchBox").value;
+  if(!q) return;
+  const url=`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}`;
+  const res=await fetch(url,{headers:{'Accept-Language':'ja'}});
+  const data=await res.json();
+  if(!data.length) return alert("見つかりません");
+  const p=data[0];
+  map.setView([p.lat,p.lon],16);
+  addMarker(p.lat,p.lon,"blue",p.display_name);
+}
+searchBox.addEventListener("keydown",e=>{
+  if(e.key==="Enter") searchPlace();
+});
+
+// ===== 現在地 =====
+function goCurrent(){
+  navigator.geolocation.getCurrentPosition(pos=>{
+    const {latitude,longitude}=pos.coords;
+    map.setView([latitude,longitude],16);
+    addMarker(latitude,longitude,"green","現在地");
+  });
+}
+
+loadPins();
+updateCompass();
+</script>
+
+</body>
+</html>
